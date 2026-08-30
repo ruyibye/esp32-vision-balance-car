@@ -1,0 +1,18 @@
+# Resume and local QA artifacts
+*.docx
+*.pdf
+resume_*.txt
+render_*/
+
+# Arduino and editor outputs
+build/
+*.bin
+*.elf
+*.map
+.vscode/
+__pycache__/
+
+# Local or secret configuration
+.env
+*.local
+secrets.*

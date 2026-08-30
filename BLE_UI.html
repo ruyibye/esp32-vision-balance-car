@@ -1,0 +1,523 @@
+<!--
+  @file BLE_UI.html
+  @brief 平衡车蓝牙调参控制台（完整版）
+  @details 功能完整的Web蓝牙调参面板，支持：
+           - 运动控制：启动/停止平衡、前后左右手动控制、视觉巡线开关
+           - 三环PID参数调节：直立环(Kp/Kd/死区)、速度环(Kp/Ki)、转向环(Kp)
+           - 输出限幅与安全保护：PWM限幅、斜坡、倾倒保护角度
+           - 实时状态监控：9个指标卡片 + 3条趋势曲线（角度/速度/转向）
+           - 通信日志窗口
+           - 响应式布局：桌面双栏、平板/手机单栏
+           通信协议：Nordic UART Service (NUS)，命令格式 RUN/SET/MOVE/STATUS/PARAMS/SAVE/DEFAULTS
+-->
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Balance Car-06 BLE</title>
+<style>
+:root{
+  color-scheme:light;
+  --bg:#f3f6fa;
+  --panel:#ffffff;
+  --soft:#f8fbfe;
+  --line:#d6e1ee;
+  --line-strong:#c5d4e4;
+  --text:#071629;
+  --muted:#52627a;
+  --blue:#2563eb;
+  --red:#d61f34;
+  --green:#15803d;
+  --amber:#b7791f;
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:system-ui,-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:14px}
+button,input,select{font:inherit}
+button{height:36px;border:0;border-radius:6px;padding:0 16px;font-weight:800;color:#fff;cursor:pointer}
+button:disabled{opacity:.55;cursor:not-allowed}
+input,select{width:100%;height:34px;border:1px solid var(--line-strong);border-radius:6px;background:#fff;color:var(--text);padding:0 9px;outline:none}
+input:focus,select:focus{border-color:var(--blue);box-shadow:0 0 0 3px rgba(37,99,235,.12)}
+.shell{width:min(1280px,100%);margin:0 auto;padding:10px;display:grid;grid-template-columns:430px 1fr;gap:14px}
+.topbar{grid-column:1/-1;display:flex;align-items:center;justify-content:space-between;background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:10px 12px}
+.brand{display:flex;align-items:baseline;gap:10px}
+.brand h1{margin:0;font-size:19px}
+.pill{display:inline-flex;align-items:center;justify-content:center;min-width:86px;height:28px;border-radius:999px;border:1px solid var(--line);background:var(--soft);color:var(--muted);font-weight:800}
+.pill.on{border-color:#9bd5b0;background:#e9f8ee;color:var(--green)}
+.pill.warn{border-color:#f0c0c8;background:#fff0f2;color:var(--red)}
+.toolbar{display:flex;gap:8px;flex-wrap:wrap;justify-content:flex-end}
+.panel{background:var(--panel);border:1px solid var(--line);border-radius:8px;overflow:hidden;box-shadow:0 1px 2px rgba(15,23,42,.04)}
+.panel+.panel{margin-top:14px}
+.panel-title{display:flex;align-items:center;justify-content:space-between;min-height:40px;padding:0 12px;border-bottom:1px solid var(--line);font-weight:900}
+.panel-body{padding:12px}
+.motion-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.btn-blue{background:var(--blue)}
+.btn-red{background:var(--red)}
+.btn-green{background:var(--green)}
+.btn-amber{background:var(--amber)}
+.btn-gray{background:#44546a}
+.subbox{border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:10px;margin-top:10px}
+.subhead{display:flex;align-items:center;justify-content:space-between;margin-bottom:10px}
+.subhead b{font-size:18px}
+.field-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:9px}
+.field{display:grid;gap:5px}
+.field label{font-size:12px;color:#29415f}
+.switch-row{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.metrics{display:grid;grid-template-columns:repeat(4,1fr);gap:9px}
+.metric{border:1px solid var(--line);background:var(--soft);border-radius:8px;padding:10px;min-height:82px}
+.metric span{display:block;color:var(--muted);font-size:12px;margin-bottom:8px}
+.metric b{display:block;font-size:22px;line-height:1.15}
+.metric small{display:block;color:var(--muted);font-size:12px;margin-top:4px}
+.chartbox{border:1px solid var(--line);background:var(--soft);border-radius:8px;margin-top:10px;padding:10px}
+.charthead{display:flex;align-items:center;justify-content:space-between;margin-bottom:6px;font-weight:900}
+.legend{display:flex;gap:12px;color:var(--muted);font-size:12px}
+.legend i{display:inline-block;width:18px;height:3px;border-radius:3px;margin-right:4px;vertical-align:middle}
+.legend .blue{background:var(--blue)}
+.legend .red{background:var(--red)}
+canvas{width:100%;height:174px;display:block}
+.log{height:126px;overflow:auto;border:1px solid var(--line);border-radius:8px;background:#0f172a;color:#dbeafe;padding:9px;font-family:Consolas,monospace;font-size:12px;white-space:pre-wrap}
+@media(max-width:980px){.shell{grid-template-columns:1fr}.metrics{grid-template-columns:repeat(2,1fr)}}
+@media(max-width:560px){.shell{padding:6px}.topbar{align-items:flex-start;gap:10px;flex-direction:column}.toolbar{justify-content:flex-start}.motion-grid,.field-grid{grid-template-columns:1fr 1fr}.metrics{grid-template-columns:1fr 1fr}}
+</style>
+</head>
+<body>
+<main class="shell">
+  <header class="topbar">
+    <div class="brand">
+      <h1>Balance Car-06</h1>
+      <div id="state" class="pill">未连接</div>
+    </div>
+    <div class="toolbar">
+      <button class="btn-blue" id="connectBtn" onclick="connectBle()">连接 BLE</button>
+      <button class="btn-gray" onclick="send('STATUS')">读取状态</button>
+      <button class="btn-gray" onclick="restoreDefaults()">恢复默认</button>
+      <button class="btn-amber" onclick="send('SAVE')">保存参数</button>
+    </div>
+  </header>
+
+  <section>
+    <div class="panel">
+      <div class="panel-title">运动控制</div>
+      <div class="panel-body">
+        <div class="motion-grid">
+          <button class="btn-green" onclick="send('RUN 1')">启动平衡</button>
+          <button class="btn-red" onclick="send('RUN 0')">停止平衡</button>
+          <button class="btn-blue" onclick="quickMove(80,0)">前进</button>
+          <button class="btn-blue" onclick="quickMove(-60,0)">后退</button>
+          <button class="btn-blue" onclick="quickMove(0,-80)">左转</button>
+          <button class="btn-blue" onclick="quickMove(0,80)">右转</button>
+          <button class="btn-red" onclick="quickMove(0,0)">停车</button>
+        </div>
+
+        <div class="subbox">
+          <div class="subhead"><b>手动目标</b><button class="btn-amber" onclick="applyManualTargets()">下发</button></div>
+          <div class="field-grid">
+            <div class="field"><label>目标速度</label><input id="targetSpeed" data-key="targetSpeed" type="number" step="5" value="0"></div>
+            <div class="field"><label>目标转向</label><input id="targetTurn" data-key="targetTurn" type="number" step="5" value="0"></div>
+            <div class="field"><label>视觉巡线</label><select id="visionEnabled" data-key="visionEnabled"><option value="1">开启</option><option value="0">关闭</option></select></div>
+            <div class="field"><label>巡线速度</label><select id="visionAutoSpeed" data-key="visionAutoSpeed"><option value="1">自动</option><option value="0">手动</option></select></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">三环 PID 参数</div>
+      <div class="panel-body">
+        <div class="subbox">
+          <div class="subhead"><b>直立环 Balance</b><button class="btn-amber" onclick="sendGroup(['balanceKp','balanceKd','leftDeadband','rightDeadband','axis'])">下发</button></div>
+          <div class="field-grid">
+            <div class="field"><label>Kp</label><input id="balanceKp" data-key="balanceKp" type="number" step="0.1" value="72.0"></div>
+            <div class="field"><label>Kd</label><input id="balanceKd" data-key="balanceKd" type="number" step="0.01" value="3.4"></div>
+            <div class="field"><label>左轮死区</label><input id="leftDeadband" data-key="leftDeadband" type="number" step="1" value="60"></div>
+            <div class="field"><label>右轮死区</label><input id="rightDeadband" data-key="rightDeadband" type="number" step="1" value="120"></div>
+            <div class="field"><label>平衡轴</label><select id="axis" data-key="axis"><option value="0">X 轴</option><option value="1">Y 轴</option></select></div>
+          </div>
+        </div>
+
+        <div class="subbox">
+          <div class="subhead"><b>速度环 Velocity</b><button class="btn-amber" onclick="sendGroup(['speedKp','speedKi','speedSign'])">下发</button></div>
+          <div class="field-grid">
+            <div class="field"><label>Kp</label><input id="speedKp" data-key="speedKp" type="number" step="0.001" value="0.035"></div>
+            <div class="field"><label>Ki</label><input id="speedKi" data-key="speedKi" type="number" step="0.0001" value="0.0015"></div>
+            <div class="field"><label>速度方向</label><select id="speedSign" data-key="speedSign"><option value="1">正常</option><option value="-1">反向</option></select></div>
+          </div>
+        </div>
+
+        <div class="subbox">
+          <div class="subhead"><b>转向环 Turn</b><button class="btn-amber" onclick="sendGroup(['turnKp','motorSign'])">下发</button></div>
+          <div class="field-grid">
+            <div class="field"><label>Kp</label><input id="turnKp" data-key="turnKp" type="number" step="0.1" value="1.0"></div>
+            <div class="field"><label>电机方向</label><select id="motorSign" data-key="motorSign"><option value="1">正常</option><option value="-1">反向</option></select></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">输出与安全</div>
+      <div class="panel-body">
+        <div class="subbox">
+          <div class="subhead"><b>环路输出限幅</b><button class="btn-amber" onclick="sendGroup(['motorPwmLimit','motorSlewStep'])">下发</button></div>
+          <div class="field-grid">
+            <div class="field"><label>PWM Max</label><input id="motorPwmLimit" data-key="motorPwmLimit" type="number" step="10" value="750"></div>
+            <div class="field"><label>PWM 斜坡/周期</label><input id="motorSlewStep" data-key="motorSlewStep" type="number" step="1" value="25"></div>
+          </div>
+        </div>
+        <div class="subbox">
+          <div class="subhead"><b>保护参数</b><button class="btn-amber" onclick="sendGroup(['fallAngleLimit'])">下发</button></div>
+          <div class="field-grid">
+            <div class="field"><label>倾角保护 deg</label><input id="fallAngleLimit" data-key="fallAngleLimit" type="number" step="1" value="60"></div>
+            <div class="field"><label>机械零点 deg</label><input id="zeroReadonly" type="number" value="0" readonly></div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section>
+    <div class="panel">
+      <div class="panel-title">实时状态</div>
+      <div class="panel-body">
+        <div class="metrics">
+          <div class="metric"><span>当前角度</span><b id="angleVal">0.00</b><small>deg</small></div>
+          <div class="metric"><span>目标速度 / 当前速度</span><b id="speedVal">0 / 0</b><small>encoder unit/s</small></div>
+          <div class="metric"><span>目标转向 / 当前角速度</span><b id="turnVal">0 / 0</b><small>turn / deg/s</small></div>
+          <div class="metric"><span>平衡状态</span><b id="runVal">STOP</b><small id="stopVal">等待连接</small></div>
+          <div class="metric"><span>左轮速 / 右轮速</span><b id="wheelVal">0 / 0</b><small>encoder unit/s</small></div>
+          <div class="metric"><span>左 PWM / 右 PWM</span><b id="motorVal">0 / 0</b><small>duty</small></div>
+          <div class="metric"><span>平衡输出 / 巡线输出</span><b id="outputVal">0 / 0</b><small>raw PWM / turn</small></div>
+          <div class="metric"><span>视觉偏移 / 置信</span><b id="visionVal">0 / 0%</b><small id="visionDetail">yaw / confidence</small></div>
+          <div class="metric"><span>控制周期</span><b id="loopVal">0</b><small>us</small></div>
+        </div>
+
+        <div class="chartbox">
+          <div class="charthead"><span>当前角度</span><span class="legend"><span><i class="red"></i>当前</span></span></div>
+          <canvas id="angleChart"></canvas>
+        </div>
+        <div class="chartbox">
+          <div class="charthead"><span>速度环</span><span class="legend"><span><i class="blue"></i>目标</span><span><i class="red"></i>当前</span></span></div>
+          <canvas id="speedChart"></canvas>
+        </div>
+        <div class="chartbox">
+          <div class="charthead"><span>转向环</span><span class="legend"><span><i class="blue"></i>目标</span><span><i class="red"></i>当前</span></span></div>
+          <canvas id="turnChart"></canvas>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="panel-title">通信日志</div>
+      <div class="panel-body"><div id="log" class="log"></div></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const serviceUuid='6e400001-b5a3-f393-e0a9-e50e24dcca9e';
+const rxUuid='6e400002-b5a3-f393-e0a9-e50e24dcca9e';
+const txUuid='6e400003-b5a3-f393-e0a9-e50e24dcca9e';
+const paramKeys={
+  targetSpeed:'targetSpeed',targetTurn:'targetTurn',visionEnabled:'visionEnabled',visionAutoSpeed:'visionAutoSpeed',
+  balanceKp:'balanceKp',balanceKd:'balanceKd',leftDeadband:'leftDeadband',rightDeadband:'rightDeadband',axis:'axis',
+  speedKp:'speedKp',speedKi:'speedKi',speedSign:'speedSign',
+  turnKp:'turnKp',motorSign:'motorSign',
+  motorPwmLimit:'motorPwmLimit',motorSlewStep:'motorSlewStep',fallAngleLimit:'fallAngleLimit'
+};
+const statusToInput={
+  targetSpeed:'targetSpeed',targetTurn:'targetTurn',vision:'visionEnabled',autoSpeed:'visionAutoSpeed',
+  bkp:'balanceKp',bkd:'balanceKd',deadL:'leftDeadband',deadR:'rightDeadband',axis:'axis',
+  skp:'speedKp',ski:'speedKi',vSign:'speedSign',
+  tkp:'turnKp',mSign:'motorSign',
+  pwmLimit:'motorPwmLimit',slew:'motorSlewStep',fallLimit:'fallAngleLimit'
+};
+let rxChar=null;
+let deviceRef=null;
+let connected=false;
+let bleBuffer='';
+let statusCount=0;
+let lastStatusMs=0;
+let paramsSupported=true;
+const latest={angle:0,gyro:0,speed:0,targetSpeed:0,targetTurn:0,leftSpeed:0,rightSpeed:0,leftPwm:0,rightPwm:0,pwm:0,run:0,stop:0,heading:0,confidence:0,turn:0,loop:0,zero:0,cameraRead:0,cameraValid:0,lineOffset:0,lineType:0,cameraError:240,cameraRx:0,cameraAge:0};
+const history={angle:[],speed:[],targetSpeed:[],gyro:[],targetTurn:[]};
+const maxPoints=150;
+
+function logLine(text){
+  const time=new Date().toLocaleTimeString();
+  log.textContent=(time+' '+text+'\n'+log.textContent).slice(0,5000);
+}
+function num(value,digits=2){return Number.isFinite(Number(value))?Number(value).toFixed(digits):'--'}
+function intText(value){return Number.isFinite(Number(value))?String(Math.round(Number(value))):'--'}
+function stopText(value){return ['none','run off','imu fail','tilt'][Number(value)] ?? '--'}
+function cameraErrorText(value){
+  return ({0:'ok',1:'tx-too-long',2:'addr-nack',3:'data-nack',4:'tx-other',5:'timeout',240:'not-init',241:'bad-arg',242:'rx-short',243:'disabled'})[Number(value)] ?? 'unknown';
+}
+function setState(text,mode){
+  state.textContent=text;
+  state.className='pill '+(mode||'');
+}
+function setControl(id,value){
+  const el=document.getElementById(id);
+  if(!el||document.activeElement===el||value===undefined||value===null)return;
+  if(el.tagName==='SELECT')el.value=String(Math.round(Number(value)));
+  else el.value=Number.isFinite(Number(value))?String(value):el.value;
+}
+function pick(s,...keys){
+  for(const key of keys){
+    if(s[key]!==undefined&&s[key]!==null)return s[key];
+  }
+  return undefined;
+}
+function updateParams(s){
+  paramsSupported=true;
+  Object.entries(statusToInput).forEach(([key,id])=>setControl(id,s[key]));
+  if(s.zero!==undefined)zeroReadonly.value=num(s.zero,2);
+}
+function updateStatus(pushPoint=false){
+  statusCount+=1;
+  const now=performance.now();
+  const hz=lastStatusMs>0?1000/(now-lastStatusMs):0;
+  lastStatusMs=now;
+  angleVal.textContent=num(latest.angle,2);
+  speedVal.textContent=num(latest.targetSpeed,1)+' / '+num(latest.speed,1);
+  turnVal.textContent=num(latest.targetTurn,1)+' / '+num(latest.gyro,1);
+  runVal.textContent=latest.run?'RUN':'STOP';
+  stopVal.textContent=stopText(latest.stop)+' · '+num(hz,1)+' Hz';
+  wheelVal.textContent=intText(latest.leftSpeed)+' / '+intText(latest.rightSpeed);
+  motorVal.textContent=intText(latest.leftPwm)+' / '+intText(latest.rightPwm);
+  outputVal.textContent=intText(latest.pwm)+' / '+num(latest.turn,1);
+  visionVal.textContent=intText(latest.lineOffset)+' / '+intText(latest.confidence)+'%';
+  visionDetail.textContent='head '+intText(latest.heading)+' type '+intText(latest.lineType)+' I2C '+(latest.cameraRead?'OK':'--')+' valid '+(latest.cameraValid?'OK':'--')+' '+cameraErrorText(latest.cameraError)+' rx '+intText(latest.cameraRx)+' age '+intText(latest.cameraAge)+'ms';
+  loopVal.textContent=intText(latest.loop);
+  zeroReadonly.value=num(latest.zero,2);
+  if(pushPoint){
+    push(history.angle,latest.angle);
+    push(history.speed,latest.speed);
+    push(history.targetSpeed,latest.targetSpeed);
+    push(history.gyro,latest.gyro);
+    push(history.targetTurn,latest.targetTurn);
+  }
+  drawCharts();
+}
+function handlePacket(parts){
+  switch(parts[0]){
+    case 'A':
+      latest.angle=Number(parts[1])/10;
+      latest.gyro=Number(parts[2])/10;
+      latest.run=Number(parts[3]);
+      latest.stop=Number(parts[4]);
+      updateStatus(true);
+      break;
+    case 'V':
+      latest.speed=Number(parts[1]);
+      latest.targetSpeed=Number(parts[2]);
+      latest.targetTurn=Number(parts[3]);
+      updateStatus(false);
+      break;
+    case 'M':
+      latest.leftPwm=Number(parts[1]);
+      latest.rightPwm=Number(parts[2]);
+      latest.pwm=Number(parts[3]);
+      updateStatus(false);
+      break;
+    case 'W':
+      latest.leftSpeed=Number(parts[1]);
+      latest.rightSpeed=Number(parts[2]);
+      updateStatus(false);
+      break;
+    case 'L':
+      latest.heading=Number(parts[1]);
+      latest.confidence=Number(parts[2]);
+      latest.turn=Number(parts[3]);
+      updateStatus(false);
+      break;
+    case 'C':
+      latest.cameraRead=Number(parts[1]);
+      latest.cameraValid=Number(parts[2]);
+      latest.lineOffset=Number(parts[3]);
+      latest.lineType=Number(parts[4]);
+      latest.confidence=Number(parts[5]);
+      latest.cameraError=Number(parts[6]);
+      latest.cameraRx=Number(parts[7]);
+      latest.cameraAge=Number(parts[8]);
+      updateStatus(false);
+      break;
+    case 'U':
+      latest.loop=Number(parts[1]);
+      latest.zero=Number(parts[2])/10;
+      updateStatus(false);
+      break;
+    case 'P':
+      handleParamLine(parts[1],parts[2]);
+      break;
+    case 'E':
+      logLine(parts.join(','));
+      break;
+  }
+}
+function handleParamLine(key,value){
+  paramsSupported=true;
+  if(key==='zero'){
+    zeroReadonly.value=num(value,2);
+    latest.zero=Number(value);
+    return;
+  }
+  const id=statusToInput[key];
+  if(id)setControl(id,value);
+}
+function handleBleLine(line){
+  const text=line.trim();
+  if(!text)return;
+  if(/^[AVMWLCUPRE],/.test(text)){
+    handlePacket(text.split(','));
+    return;
+  }
+  if(text.startsWith('{')){
+    try{
+      const packet=JSON.parse(text);
+      if(packet.t===1)updateParams(packet);
+      else updateStatus(packet);
+    }catch(err){logLine('JSON error '+err.message)}
+  }else{
+    if(text==='ERR unknown-command'&&paramsSupported){
+      paramsSupported=false;
+      logLine('固件不支持 PARAMS，请重新烧录最新 BalanceCar.ino');
+      return;
+    }
+    logLine(text);
+  }
+}
+function handleBleText(text){
+  bleBuffer+=text;
+  let index=bleBuffer.indexOf('\n');
+  while(index>=0){
+    handleBleLine(bleBuffer.slice(0,index));
+    bleBuffer=bleBuffer.slice(index+1);
+    index=bleBuffer.indexOf('\n');
+  }
+  if(bleBuffer.length>1200){
+    logLine('BLE buffer cleared');
+    bleBuffer='';
+  }
+}
+function push(arr,value){
+  if(!Number.isFinite(value))return;
+  arr.push(value);
+  if(arr.length>maxPoints)arr.shift();
+}
+async function connectBle(){
+  if(!navigator.bluetooth){logLine('当前浏览器不支持 Web Bluetooth');return}
+  deviceRef=await navigator.bluetooth.requestDevice({filters:[{name:'Balance Car-06'}],optionalServices:[serviceUuid]});
+  deviceRef.addEventListener('gattserverdisconnected',()=>{
+    rxChar=null;
+    connected=false;
+    setState('已断开','warn');
+    logLine('BLE disconnected; car run state is unchanged');
+  });
+  setState('连接中','');
+  const server=await deviceRef.gatt.connect();
+  const service=await server.getPrimaryService(serviceUuid);
+  rxChar=await service.getCharacteristic(rxUuid);
+  const txChar=await service.getCharacteristic(txUuid);
+  await txChar.startNotifications();
+  txChar.addEventListener('characteristicvaluechanged',e=>{
+    const text=new TextDecoder().decode(e.target.value);
+    handleBleText(text);
+  });
+  connected=true;
+  paramsSupported=true;
+  setState('已连接','on');
+  logLine('connected');
+  await requestParams();
+  await send('STATUS');
+}
+async function send(text){
+  if(!rxChar){logLine('not connected');return}
+  await rxChar.writeValue(new TextEncoder().encode(text));
+  logLine('> '+text);
+}
+async function sendParam(id){
+  const el=document.getElementById(id);
+  if(!el)return;
+  await send('SET '+paramKeys[id]+' '+el.value);
+}
+async function sendGroup(ids){
+  for(const id of ids)await sendParam(id);
+  await requestParams();
+  await send('STATUS');
+}
+async function requestParams(){
+  if(paramsSupported)await send('PARAMS');
+}
+async function restoreDefaults(){
+  await send('DEFAULTS');
+  paramsSupported=true;
+  setTimeout(()=>requestParams(),250);
+}
+async function applyManualTargets(){
+  if(visionEnabled.value==='0'){
+    await send('MOVE '+targetSpeed.value+' '+targetTurn.value);
+  }else{
+    await sendGroup(['visionEnabled','visionAutoSpeed','targetSpeed','targetTurn']);
+  }
+}
+async function quickMove(speed,turn){
+  targetSpeed.value=speed;
+  targetTurn.value=turn;
+  visionEnabled.value='0';
+  visionAutoSpeed.value='0';
+  await send('MOVE '+speed+' '+turn);
+}
+function drawCharts(){
+  drawChart(angleChart,[{data:history.angle,color:'#d61f34'}],[-70,70]);
+  drawChart(speedChart,[{data:history.targetSpeed,color:'#2563eb'},{data:history.speed,color:'#d61f34'}]);
+  drawChart(turnChart,[{data:history.targetTurn,color:'#2563eb'},{data:history.gyro,color:'#d61f34'}]);
+}
+function drawChart(canvas,series,fixedRange){
+  const rect=canvas.getBoundingClientRect();
+  const dpr=window.devicePixelRatio||1;
+  canvas.width=Math.max(1,Math.floor(rect.width*dpr));
+  canvas.height=Math.max(1,Math.floor(rect.height*dpr));
+  const ctx=canvas.getContext('2d');
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  const w=rect.width,h=rect.height,pad=24;
+  ctx.clearRect(0,0,w,h);
+  ctx.strokeStyle='#e3ebf4';
+  ctx.lineWidth=1;
+  for(let i=1;i<=4;i++){
+    const y=pad+(h-pad*2)*i/5;
+    ctx.beginPath();ctx.moveTo(pad,y);ctx.lineTo(w-pad,y);ctx.stroke();
+  }
+  ctx.strokeStyle='#cbd7e6';
+  ctx.beginPath();ctx.moveTo(pad,h/2);ctx.lineTo(w-pad,h/2);ctx.stroke();
+  const values=series.flatMap(s=>s.data).filter(Number.isFinite);
+  let min=fixedRange?fixedRange[0]:Math.min(-1,...values);
+  let max=fixedRange?fixedRange[1]:Math.max(1,...values);
+  if(!fixedRange){
+    const span=Math.max(1,max-min);
+    min-=span*.18;max+=span*.18;
+  }
+  const count=Math.max(2,...series.map(s=>s.data.length));
+  for(const s of series){
+    ctx.strokeStyle=s.color;ctx.lineWidth=2;ctx.beginPath();
+    let lastX=null,lastY=null;
+    s.data.forEach((v,i)=>{
+      const x=pad+(w-pad*2)*(count-s.data.length+i)/(count-1);
+      const y=h-pad-(h-pad*2)*(v-min)/(max-min);
+      lastX=x;lastY=y;
+      if(i===0)ctx.moveTo(x,y);else ctx.lineTo(x,y);
+    });
+    ctx.stroke();
+    if(lastX!==null){
+      ctx.fillStyle=s.color;
+      ctx.beginPath();
+      ctx.arc(lastX,lastY,3,0,Math.PI*2);
+      ctx.fill();
+    }
+  }
+}
+window.addEventListener('resize',drawCharts);
+drawCharts();
+</script>
+</body>
+</html>
